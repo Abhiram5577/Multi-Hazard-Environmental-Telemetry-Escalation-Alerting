@@ -1,0 +1,53 @@
+
+# Python virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.key
+
+# Local databases and migration backups
+*.db
+*.db-*
+*.db.*
+*.sqlite
+*.sqlite3
+*.bak
+
+# Historical datasets and generated reports
+Dataset/*
+!Dataset/.gitkeep
+Reports/*
+!Reports/.gitkeep
+
+# Logs and temporary files
+*.log
+*.tmp
+temp/
+
+# Testing artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+test-results/
+playwright-report/
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+
+QA_REVIEW.md
