@@ -26,8 +26,10 @@ __pycache__/
 *.bak
 
 # Historical datasets and generated reports
-Dataset/*
-!Dataset/.gitkeep
+/data/*
+!/data/uploads/
+/data/uploads/*
+!/data/uploads/.gitkeep
 Reports/*
 !Reports/.gitkeep
 
@@ -48,6 +50,3 @@ playwright-report/
 .idea/
 .DS_Store
 Thumbs.db
-
-
-QA_REVIEW.md

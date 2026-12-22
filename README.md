@@ -10,7 +10,7 @@ An educational local web application for environmental telemetry, deterministic 
 ## Run locally (PowerShell)
 
 ```powershell
-cd "C:\Users\ABHIRAM\OneDrive\Desktop\Multi-Hazard Environmental Telemetry & Escalation Alerting Prototype"
+# Open PowerShell in the project root
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
@@ -42,17 +42,27 @@ Required columns: `station_id,observed_at`. Optional numeric columns: `rainfall_
 ## Structure
 
 ```text
-frontend/                 Single-page responsive UI and shared CSS/JS
-  index.html css/ js/
+frontend/                 Browser UI, CSS and JavaScript
 backend/
-  app.py config.py database.py
-  modules/                risk_engine, sensor_monitor, data_validator, alert_manager
-  services/               repository, local storage, local notifications
-Dataset/                  CSV upload storage
-Reports/                  Generated CSV/PDF files
-tests/                    Unit and API tests
-run.py                    Local server entry point
+  app.py                  Flask API and static file routes
+  config.py               Local paths and defaults
+  database.py             SQLite schema, migrations and connections
+  modules/                Risk rules and sensor validation
+  services/               Reading ingestion and background health checks
+  adapters/               SQLite repository, local files and alert log
+data/
+  environmental_monitor.db  Local database and adjacent migration backups
+  uploads/                Imported CSV files
+Reports/                  Generated CSV and PDF files
+docs/                     Technical brief and original QA review
+tests/                    Unit, API, regression and browser tests
+run.py                    Starts Flask and the monitoring worker
+requirements.txt          Runtime dependencies
 ```
+
+The [technical brief](docs/PROJECT_TECHNICAL_BRIEF.md) and [original QA review](docs/QA_REVIEW.md) describe earlier project stages. See the migration and episode rules below for current behavior.
+
+For an older checkout, stop the server before moving the database and its backups into data/ and the contents of Dataset/ into data/uploads/. Preserve existing destination files. This workspace has already been moved. The layout change requires no schema migration. APP_DB_PATH, APP_UPLOAD_DIR and APP_REPORT_DIR override local defaults when set in PowerShell. Relative overrides resolve from the launch directory.
 
 ## Limitations
 
@@ -74,7 +84,7 @@ New tables: confirmation, episode_events, health_events, rejected_packets and ri
 
 ### Episode rules
 
-The tracked hazard identity is the combined Environmental hazard at each station. Rain and river indicators contribute 0, 1, 2 or 3 points at their inclusive low, moderate and high thresholds. Temperature contributes 1 point at its configured high threshold. Humidity and wind are displayed measurements. Final combined tiers are Normal (0), Low (1), Moderate (2–3), High (4–5) and Critical (6–7). Thus the individual high-rain boundary alone produces Moderate overall. Supply station-specific river limits via POST /api/sensors/<station>/river-thresholds with low, moderate and high in meters.
+The tracked hazard identity is the combined Environmental hazard at each station. Rain and river indicators contribute 0, 1, 2 or 3 points at their inclusive low, moderate and high thresholds. Temperature contributes 1 point at its configured high threshold. Humidity and wind are displayed measurements. Final combined tiers are Normal (0), Low (1), Moderate (2-3), High (4-5) and Critical (6-7). Thus the individual high-rain boundary alone produces Moderate overall. Supply station-specific river limits via POST /api/sensors/<station>/river-thresholds with low, moderate and high in meters.
 
 A changed candidate tier starts a new consecutive run. A matching tier increments it. At the configured count, High or Critical opens an episode. A confirmed increase within the episode logs an escalation. Repeats create no notification. Confirming a lower tier below High records environmental recovery and releases the episode identity. Manual resolution is a separate administrative status. The immutable episode log is available at GET /api/incidents/<id>/events. LOGGED and SIMULATED describe local alert records. The default count is two; choosing one intentionally confirms a single spike immediately.
 
@@ -86,8 +96,42 @@ Use timezone-aware ISO 8601 observation times. New timestamps are normalized to 
 
 ### Verification
 
-Run `python -W error::ResourceWarning -m unittest discover -s tests -v`. The optional browser regression requires Microsoft Edge and Playwright: `python tests/browser_smoke.py`. Verification uses temporary SQLite databases. Export and upload services still use local Reports and Dataset directories unless isolated externally.
+Run `python -W error::ResourceWarning -m unittest discover -s tests -v`. The optional browser regression requires Microsoft Edge and Playwright: `python tests/browser_smoke.py`. Verification uses temporary SQLite databases. Tests redirect exports and CSV uploads to temporary directories.
 
 ### Architecture and limitations
 
-Flask orchestrates REST requests. services/ingestion.py serializes live processing under a SQLite write transaction. modules/risk_engine.py computes raw severity. services/health.py runs autonomous checks. services/data_service.py selects current observations, services/notification_service.py logs transitions and services/storage_service.py handles files. SQL remains in Flask history, sensor, report, settings and incident routes and in the episode/health services. DynamoDB will require a transaction-aware repository and an explicit migration of those queries. Deployment, IAM, distributed worker coordination, external notifications and source datasets remain future work. Full exports currently materialize records in memory. Browser verification covers desktop Edge, and the dashboard trend currently selects the first station.
+Flask orchestrates REST requests. services/ingestion.py serializes live processing under a SQLite write transaction. modules/risk_engine.py computes raw severity. services/health.py runs autonomous checks. adapters/repository.py selects current observations, adapters/notifications.py logs transitions and adapters/storage.py handles files. SQL remains in Flask history, sensor, report, settings and incident routes and in the episode/health services. DynamoDB will require a transaction-aware repository and an explicit migration of those queries. Deployment, IAM, distributed worker coordination, external notifications and source datasets remain future work. Full exports currently materialize records in memory. Browser verification covers desktop Edge, and the dashboard trend currently selects the first station.
+
+### Objective 1 indicator matrix
+
+Defaults are educational. Rainfall is accumulated mm per observation, with comparable accumulation intervals required; river level is meters relative to the station datum (station overrides supported); temperature is degrees Celsius. Rainfall thresholds 30/60/100 and river thresholds 5/7/9 contribute 1/2/3 points inclusively. Temperature at 40 or above is a High indicator contributing one point. Humidity (%) and wind (km/h) are displayed only. Missing indicators have unavailable severity and no points. If all scored indicators are absent, risk is unavailable. Combined scores 0, 1, 2-3, 4-5 and 6-7 map to Normal, Low, Moderate, High and Critical. Confirmation persistence separately controls the reported combined tier. Settings displays current values and station river overrides via the severity-matrix API.
+
+### Objective 2 local simulation
+
+Live Monitoring starts a browser-controlled cycle immediately. Each cycle calls POST /api/simulator/cycle, which generates a synthetic reading for each active station in Python and sends it through the same validation and SQLite ingestion path as POST /api/readings. Five measurements vary within bounded routine demonstration ranges. All rows carry SIMULATED provenance, canonical units and UTC observation timestamps. Subsequent cycles wait for the configured refresh interval after the preceding cycle completes. Stop or navigation away from Live Monitoring prevents additional scheduled cycles; an already submitted request may finish. This local browser-controlled scheduler is intended for educational use and can later be replaced with an external event trigger. Scenario Simulator remains available for intentional extreme readings.
+
+### Objective 3 sensor health
+
+The local backend polls all stations every second while run.py is running. Missing heartbeat means the last contact is absent or at least the configured heartbeat timeout old; Stale means contact is current but the most recently received observation is at least the observation timeout old. Invalid means the most recent packet failed validation (including a corrupted first packet). An administratively disabled station is Inactive. Active requires current contact and a valid, fresh observation. A station with contact but no observation is Missing. Missing contact takes priority over invalid or stale measurements. Heartbeat-only requests update contact without refreshing the observation. Sensor health transitions are persisted in health_events and available from GET /api/sensors/<station>/health-history. The Sensors page displays both contact and observation timestamps, refreshes using the configured interval and supports Enable/Disable. Fresh valid telemetry restores active sensor health; unreliable evidence is shown as Unavailable risk. Health faults and environmental incident confirmation remain separate.
+
+### Objective 4 deterministic risk confirmation
+
+The Objective 1 matrix is unchanged. Available indicators contribute their documented points and the raw tier is the sum's severity. Humidity and wind are contextual only. A partial score is a lower bound. Partial positive readings can qualify for the same or higher risk tier; partial zero scores and incomplete evidence of a reduction are Unavailable for station confirmation. Such readings cannot clear an existing incident. Full evidence means valid rainfall, river level and temperature. Missing, stale, invalid and disabled stations show Unavailable risk while retaining their previous confirmed tier in history. A newly registered station starts Unavailable until enough qualifying readings establish its first tier; demonstration baselines retain their seeded assessment.
+
+The configured persistence count applies to every changed tier, including a reduction. Each new valid chronological qualifying observation at the exact same candidate tier adds one vote. A different tier, insufficient evidence, a health failure or a relevant settings change resets the run. Duplicate requests and historical or late observations never add votes. Confirmation state is persisted in SQLite and scoped to each station's combined environmental hazard. At the required count, the candidate becomes confirmed. High/Critical episode and notification transitions use confirmed tiers only. A confirmed reduction from Critical to High keeps the episode open; confirmed Moderate, Low or Normal ends it. Separate administrative resolution does not establish environmental recovery. Configuration edits retain prior confirmed history and require new observations to qualify under new rules.
+
+Overview, Live Monitoring and Scenario Simulator show observed score and tier, confirmation status, qualifying count, evidence coverage and reasons. The scenario simulator includes a combined High case and shows the per-reading result for multi-reading scenarios. False-alarm testing establishes a normal baseline, sends one compound spike, then sends normal readings; a persistence count of one intentionally permits immediate confirmation.
+
+### Objective 5 local incidents and alerts
+
+Confirmed High or Critical risk opens one environmental episode per station. A confirmed increase updates that episode and can log a new notification. Notification settings allow High and Critical (default), Critical only, or disabled. Each ongoing episode can log at most one High alert and one Critical alert; a previously logged Critical alert also suppresses any later High alert. Repeated readings, lower-tier changes, pending risk, and unavailable evidence do not log environmental alerts. A setting change does not send retroactive alerts. An eligible later upward transition can log an alert if its tier has not already been logged at that severity or higher. Local records are marked SIMULATED or LOGGED.
+
+A confirmed reduction from Critical to High keeps the episode ongoing. Confirmed Moderate, Low or Normal records recovery and ends it. Manual Open/Investigating/Resolved status never ends an environmental episode or changes risk. Repeating the same manual status is idempotent. A later hazardous episode gets a new incident ID even when the previous incident remains administratively open.
+
+The incident view separates Ongoing/Recovered environmental state from manual status, displays the last confirmed and peak episode tiers, shows local alerts by incident ID, and provides a chronological timeline. Each new confirmed transition captures observation ID/time, source, indicator values, thresholds, points, combined score and reason. Logged and suppressed notification decisions link to the transition observation, and logged decisions link to their alert ID. Manual status changes and recovery are immutable timeline records. GET /api/incidents/<id>/events returns the timeline. Earlier records remain accessible, with unavailable historical detail explicitly flagged. The startup migration adds reading_id, alert_id and details_json to episode_events, with a SQLite backup before modifying an existing schema. No old records are removed or rewritten.
+
+### Objective 6 scenario validation
+
+The simulator catalog includes 14 scenarios, including gradual escalation and independent sensor recovery. It uses the same ingestion, health, risk and incident services as normal telemetry. Each run shows actual per-step observations, validation results, confirmation progress, incident transitions and alert logging/suppression decisions. The local database retains SIMULATED provenance for readings, rejected packets and newly simulated health transitions. The first startup after this update backs up the existing database before adding the health event source field.
+
+See [scenario validation and prototype limitations](docs/SCENARIO_VALIDATION.md) for expected versus actual outcomes, configuration boundary checks and the supported local workflow.

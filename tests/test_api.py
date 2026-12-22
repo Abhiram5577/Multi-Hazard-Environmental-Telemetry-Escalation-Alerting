@@ -1,3 +1,4 @@
+from unittest.mock import patch
 import unittest, tempfile
 from pathlib import Path
 import backend.database as database
@@ -7,6 +8,9 @@ class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp=tempfile.TemporaryDirectory(); database.DB_PATH=Path(cls.tmp.name)/'test.db'; config.DB_PATH=database.DB_PATH
+        files = patch.multiple("backend.adapters.storage", DATASET_DIR=Path(cls.tmp.name), REPORTS_DIR=Path(cls.tmp.name))
+        files.start()
+        cls.addClassCleanup(files.stop)
         import backend.app as module
         module.app.config['TESTING']=True; cls.app=module.app; cls.client=cls.app.test_client()
     def test_dashboard_and_scenarios(self):

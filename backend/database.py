@@ -1,5 +1,5 @@
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
 from .config import DB_PATH
 
 SCHEMA = '''
@@ -28,9 +28,12 @@ def connect():
 
 def init_db():
     with connect() as con:
-        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='confirmation'").fetchone() and con.execute("SELECT 1 FROM sqlite_master WHERE name='sensors'").fetchone():
+        tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        event_columns={r[1] for r in con.execute('PRAGMA table_info(episode_events)')}
+        health_columns={r[1] for r in con.execute('PRAGMA table_info(health_events)')}
+        if 'sensors' in tables and ('confirmation' not in tables or 'details_json' not in event_columns or 'source' not in health_columns):
             from uuid import uuid4
-            with sqlite3.connect(str(DB_PATH)+'.'+uuid4().hex+'.bak') as backup:
+            with closing(sqlite3.connect(str(DB_PATH)+'.'+uuid4().hex+'.bak')) as backup:
                 con.backup(backup)
         con.executescript(SCHEMA)
         cols={r[1] for r in con.execute('PRAGMA table_info(environmental_readings)')}
@@ -48,5 +51,20 @@ def init_db():
         CREATE TABLE IF NOT EXISTS episode_events(id INTEGER PRIMARY KEY,episode TEXT REFERENCES incidents(id),stamp TEXT,event TEXT,tier TEXT);
         CREATE TRIGGER IF NOT EXISTS immutable_event BEFORE UPDATE ON episode_events BEGIN SELECT RAISE(ABORT,'immutable'); END;
         CREATE TRIGGER IF NOT EXISTS retain_event BEFORE DELETE ON episode_events BEGIN SELECT RAISE(ABORT,'immutable'); END;
-        CREATE TABLE IF NOT EXISTS health_events(id INTEGER PRIMARY KEY,station TEXT,stamp TEXT,status TEXT);
+        CREATE TABLE IF NOT EXISTS health_events(id INTEGER PRIMARY KEY,station TEXT,stamp TEXT,status TEXT,source TEXT);
+        """)
+        if 'source' not in {r[1] for r in con.execute('PRAGMA table_info(health_events)')}:
+            con.execute('ALTER TABLE health_events ADD COLUMN source TEXT')
+        event_columns={r[1] for r in con.execute('PRAGMA table_info(episode_events)')}
+        for field,definition in (
+            ('reading_id','INTEGER REFERENCES environmental_readings(id)'),
+            ('alert_id','INTEGER REFERENCES alerts(id)'),
+            ('details_json','TEXT'),
+        ):
+            if field not in event_columns:
+                con.execute(f'ALTER TABLE episode_events ADD COLUMN {field} {definition}')
+        con.executescript("""
+        CREATE INDEX IF NOT EXISTS idx_episode_events_episode ON episode_events(episode,id);
+        CREATE INDEX IF NOT EXISTS idx_alerts_episode_tier ON alerts(incident_id,risk_level);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_event_alert ON episode_events(alert_id) WHERE alert_id IS NOT NULL;
         """)

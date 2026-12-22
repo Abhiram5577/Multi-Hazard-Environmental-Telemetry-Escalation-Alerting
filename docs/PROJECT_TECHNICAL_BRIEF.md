@@ -24,8 +24,8 @@ EnviroWatch is a local educational prototype for environmental telemetry and esc
 - **Database:** SQLite, initialized automatically. Tables cover sensors, environmental readings, risk assessments, incidents, alerts and application settings.
 - **Risk engine:** `backend/modules/risk_engine.py` applies deterministic configurable rules and escalation persistence.
 - **Sensor checks:** `backend/modules/sensor_monitor.py` validates reading ranges and classifies sensor state.
-- **Other modules:** `data_validator.py` and `alert_manager.py` provide validation and alert decisions.
-- **Service adapters:** `backend/services/` contains a SQLite repository, local file storage and local notifications. These are intended as replacement boundaries for DynamoDB, S3 and SNS adapters.
+- **Services** in backend/services/ process incoming readings, confirm episodes and monitor health.
+- **Adapters** in backend/adapters/ provide SQLite reading access, local file storage and notification logging.
 
 ## Data situation
 

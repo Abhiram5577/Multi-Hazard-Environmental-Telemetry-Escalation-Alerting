@@ -1,0 +1,3 @@
+station_id,observed_at,rainfall_mm,source,frequency
+IN-GUW-01,2018-01-01T00:00:00Z,0,Fixture,daily
+IN-GUW-01,2018-01-03T00:00:00Z,120,Fixture,daily
