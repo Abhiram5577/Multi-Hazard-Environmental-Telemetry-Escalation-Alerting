@@ -17,7 +17,98 @@ python -m pip install -r requirements.txt
 python run.py
 ```
 
-Open **http://127.0.0.1:5000**. Stop the server with **Ctrl+C** in PowerShell. On first launch SQLite tables and station inventory are created automatically. The six initial readings are marked as demonstration data, not historical observations. No AWS credentials or backend network access are needed. Chart.js, Leaflet and map tiles are currently loaded from public CDN endpoints, so charts and map tiles need internet access; core APIs and local storage do not.
+Open **http://127.0.0.1:5000**. Stop the server with **Ctrl+C** in PowerShell. On first launch SQLite tables and station inventory are created automatically. Stations start without readings. Select **Create an account** on the sign-in page whenever you need a new local account. All accounts share the same workspace and permissions. Restarting the server requires signing in again. The dashboard and API share the session cookie. No AWS credentials or backend network access are needed in SQLite mode. Chart.js, Leaflet and map tiles are currently loaded from public CDN endpoints, so charts and map tiles need internet access; core APIs and local storage do not.
+
+## DynamoDB storage and SQLite migration
+
+EnviroWatch can use either SQLite (default) or AWS DynamoDB via boto3, using the same Flask APIs, browser interface, deterministic risk rules and incident workflow. Selecting DynamoDB does not create a second SQLite database or write current application records to SQLite. Raw CSV files and generated reports remain filesystem files; S3 and SNS are not enabled.
+
+### Existing DynamoDB tables
+
+Create the following primary keys in one AWS account and Region. The table prefix defaults to EnviroWatch_. All partition keys use String. Numeric event sort keys can use Number or String (the adapter converts them to numeric IDs for chronological ordering). All other sort keys use String. Table creation is your existing AWS configuration; the application checks the actual schema with DescribeTable before use.
+
+| SQLite table | DynamoDB table | Partition key | Sort key |
+|---|---|---|---|
+| sensors | EnviroWatch_Sensors | station_id (S) | |
+| environmental_readings | EnviroWatch_EnvironmentalReadings | station_id (S) | observed_at (S) |
+| risk_assessments | EnviroWatch_RiskAssessments | station_id (S) | assessment_id (N or S) |
+| incidents | EnviroWatch_Incidents | incident_id (S) | |
+| alerts | EnviroWatch_Alerts | incident_id (S) | alert_id (N or S) |
+| episode_events | EnviroWatch_IncidentHistory | incident_id (S) | event_id (N or S) |
+| confirmation | EnviroWatch_EscalationState | station_id (S) | hazard_type (S) |
+| health_events | EnviroWatch_SensorHealthHistory | station_id (S) | event_id (N or S) |
+| rejected_packets | EnviroWatch_RejectedTelemetry | station_id (S) | packet_id (N or S) |
+| river_limits | EnviroWatch_StationThresholds | station_id (S) | |
+| application_settings | EnviroWatch_Settings | setting_key (S) | |
+| users | EnviroWatch_Users | username (S) | |
+
+The adapter preserves original record IDs and relationship attributes. Measurements and thresholds use DynamoDB Number, state flags use Boolean, timestamps and source attributes use String, and settings retain their JSON-encoded values. One reserved item, __envirowatch_storage__, in EnviroWatch_Settings stores transaction revision and ID counters. The app hides this item from settings, reports and the migration record count. There is no separate SQLite sequence table in DynamoDB.
+
+### Connection and permissions
+
+Install the updated requirements. Select the Region where your tables already exist. This example assumes ap-south-1 (Mumbai); replace it if your tables are in another Region.
+
+```powershell
+python -m pip install -r requirements.txt
+$env:AWS_DEFAULT_REGION = "ap-south-1"
+$env:DYNAMODB_TABLE_PREFIX = "EnviroWatch_"
+```
+
+Use an EC2 IAM instance role when running on EC2, or an authorized local AWS SDK profile (for example, `$env:AWS_PROFILE = "envirowatch"`). Boto3 uses its standard credential provider chain. Never add AWS access keys to the source, .env.example or README. The application needs access to the twelve tables. A scoped IAM policy can use the following actions and table resource pattern, substituting the correct account ID and Region:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable",
+        "dynamodb:GetItem",
+        "dynamodb:Query",
+        "dynamodb:Scan",
+        "dynamodb:PutItem"
+      ],
+      "Resource": "arn:aws:dynamodb:ap-south-1:YOUR_ACCOUNT_ID:table/EnviroWatch_*"
+    }
+  ]
+}
+```
+
+See [IAM permissions for DynamoDB transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html) for the authorization of underlying Put operations. The code does not create, delete or change the schema of AWS tables.
+
+### Safely copy existing data
+
+Stop the local EnviroWatch server with Ctrl+C, and keep other writers to the source and target stopped throughout the migration and verification. Transfer the existing database and associated upload files to EC2 if running the copy there. From the project folder run:
+
+```powershell
+# Read-only check: prints source, proposed new, and already-present counts per table.
+python -m backend.migrate_dynamodb
+
+# After confirming the table and record counts, copy and verify all records.
+python -m backend.migrate_dynamodb --apply
+
+# Switch all application requests to the cloud datastore.
+$env:APP_DB_BACKEND = "dynamodb"
+python run.py
+```
+
+The apply command creates and verifies a SQLite backup first. It copies parent records before dependent records, retains IDs, timestamps, password hashes and provenance, uses conditional DynamoDB transactions, and compares every source record with the cloud copy. Existing identical records are skipped. If a target key or ID has conflicting data, preflight stops before copying, or a concurrent conflict stops the current batch. Completed batches are retained so an interrupted copy can be resumed by repeating the command. No SQLite rows are deleted. The source may also be selected with --source PATH. Running the migration against a populated target that changed after cutover is not a synchronization mechanism.
+
+To return to local storage, stop the application, set `$env:APP_DB_BACKEND = "sqlite"`, and run `python run.py` again. The original SQLite database is retained; later DynamoDB changes will not be automatically copied back.
+
+### Operations and limits
+
+The repository uses native GetItem for full keys, Query for a known partition, and paginated Scan where the existing keys cannot cover a global filter. The incident, alert, risk, reading and escalation state changes commit in one TransactWriteItems call with a conditional revision. The autonomous health worker polls every 15 seconds in DynamoDB mode and every second in local mode. One application process is recommended for this prototype. Concurrent application writes use the conditional revision to prevent inconsistent state; a conflicting request returns HTTP 409 and can be retried.
+
+The existing table design is appropriate for small prototype datasets. Global reports and historical filters can read many items, and the current health calculation queries station partitions including older readings; DynamoDB charges for consumed read/write capacity. For a large history, add indexes or a latest-telemetry projection before keeping a high-frequency monitor running. Transactions allow at most 100 items and 4 MB; one operation is reserved for the revision record. CSV uploads in DynamoDB mode accept up to 99 rows per atomic batch. The migration copies existing archives in batches of 50 records and verifies the results without changing the source. Larger uploads should be split into smaller CSVs. The underlying AWS limits are documented in [DynamoDB transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html).
+
+Offline cloud tests (Moto simulates the DynamoDB APIs without AWS credentials):
+
+```powershell
+python -m pip install "moto[dynamodb]>=5,<6"
+python -m unittest discover -s tests -q
+```
 
 ## Features
 
@@ -29,7 +120,7 @@ Open **http://127.0.0.1:5000**. Stop the server with **Ctrl+C** in PowerShell. O
 - Scenario simulator for normal, rain, river, heat, missing/stale/invalid, compound hazard and false-alarm cases.
 - Incident and alert history with incident resolution workflow.
 - CSV and PDF reports.
-- Local SQLite repository, file storage and notification adapters designed for replacement by DynamoDB, S3 and SNS.
+- Selectable SQLite or DynamoDB repository, local file storage and local notification adapters.
 
 ## CSV import format
 
@@ -49,7 +140,8 @@ backend/
   database.py             SQLite schema, migrations and connections
   modules/                Risk rules and sensor validation
   services/               Reading ingestion and background health checks
-  adapters/               SQLite repository, local files and alert log
+  adapters/               SQLite/DynamoDB repositories, local files and alert log
+  migrate_dynamodb.py     Read-only preflight and explicit verified data copy
 data/
   environmental_monitor.db  Local database and adjacent migration backups
   uploads/                Imported CSV files

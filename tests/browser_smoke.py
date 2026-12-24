@@ -11,6 +11,10 @@ def main():
         os.environ['APP_REPORT_DIR'] = folder
         os.environ['APP_UPLOAD_DIR'] = folder
         from backend.app import app
+        from backend.auth import create_user
+        from secrets import token_urlsafe
+        password=token_urlsafe(24)
+        create_user("browser-qa", password)
         server=make_server('127.0.0.1',0,app,threaded=True)
         threading.Thread(target=server.serve_forever,daemon=True).start()
         try:
@@ -20,6 +24,53 @@ def main():
                 errors=[]
                 page.on('pageerror',lambda e:errors.append(str(e)))
                 page.goto(f'http://127.0.0.1:{server.server_port}',wait_until='domcontentloaded')
+                base=f'http://127.0.0.1:{server.server_port}'
+                assert page.url.endswith('/login')
+                assert page.request.get(base+'/api/dashboard').status==401
+                assert page.request.post(base+'/api/simulator/cycle',data={}).status==401
+                page.goto(base+'/index.html')
+                assert page.url.endswith('/login')
+                # Existing users must not block creation of another account from sign-in.
+                page.get_by_role('link',name='Create an account').click()
+                page.get_by_label('Username').fill('browser-qa')
+                page.get_by_label('Password',exact=True).fill(password)
+                page.get_by_label('Confirm password').fill(password)
+                page.get_by_role('button',name='Create account').click()
+                assert 'already in use' in page.get_by_role('alert').inner_text()
+                page.get_by_label('Username').fill('browser-second')
+                page.get_by_label('Password',exact=True).fill(password)
+                page.get_by_label('Confirm password').fill(password)
+                page.get_by_role('button',name='Create account').click()
+                page.get_by_role('status').wait_for()
+                page.get_by_label('Username').fill('browser-second')
+                page.get_by_label('Password',exact=True).fill(password)
+                page.get_by_role('button',name='Sign in').click()
+                page.get_by_role('heading',name='Environmental overview').wait_for()
+                page.get_by_role('button',name='Log out').click()
+                print('REGISTRATION second account, duplicate prevention and login verified')
+                page.get_by_label('Username').fill('browser-qa')
+                page.get_by_label('Password',exact=True).fill(password+'x')
+                page.get_by_role('button',name='Show').click()
+                assert page.locator('#password').get_attribute('type')=='text'
+                page.get_by_role('button',name='Hide').click()
+                page.get_by_role('button',name='Sign in').click()
+                page.get_by_role('alert').wait_for()
+                page.get_by_label('Username').fill('browser-qa')
+                page.get_by_label('Password',exact=True).fill(password)
+                page.get_by_role('button',name='Sign in').click()
+                page.locator('#content .card').first.wait_for()
+                fresh=page.request.get(base+'/api/dashboard').json()
+                assert fresh['risk_distribution']=={'Unavailable':6} and fresh['readings']==fresh['incidents']==fresh['alerts']==[]
+                assert fresh['metrics']['rainfall_mm'] is None and fresh['last_update'] is None
+                page.get_by_text('No readings',exact=True).first.wait_for()
+                page.get_by_text('No readings yet',exact=True).wait_for()
+                assert page.locator('.network-summary').is_visible()
+                for width,height in [(1440,900),(390,844),(768,1024)]:
+                    page.set_viewport_size({'width':width,'height':height})
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),width
+                page.set_viewport_size({'width':1440,'height':900})
+                print('RESPONSIVE overview desktop, phone and tablet verified')
+                print('LOGIN invalid/valid, protected routes, visibility and clean dashboard verified')
                 for view in ['overview','live','historical','sensors','incidents','simulator','settings','reports']:
                     page.locator(f'nav a[data-page="{view}"]').click()
                     page.locator('#content .card').first.wait_for()
@@ -40,10 +91,16 @@ def main():
                         before=count()
                         page.get_by_text('Start simulation',exact=True).click()
                         page.wait_for_function("() => document.querySelector('#content').innerText.includes('SIMULATED') && document.querySelector('#content').innerText.includes('Running')")
-                        page.wait_for_timeout(2600)
+                        # Cloud or threaded storage can take longer than one nominal
+                        # interval. Wait for actual committed readings and the final
+                        # in-flight cycle to finish before asserting the stop state.
+                        import time
+                        deadline=time.monotonic()+15
+                        while count()<before+12 and time.monotonic()<deadline:
+                            page.wait_for_timeout(100)
                         assert count()>=before+12
                         page.get_by_text('Stop simulation',exact=True).click()
-                        page.wait_for_timeout(500)
+                        page.wait_for_function("() => document.querySelector('#content').innerText.includes('Stopped.') && !document.querySelector('#content').innerText.includes('Saving readings...')")
                         stopped=count()
                         page.wait_for_timeout(1600)
                         assert count()==stopped
@@ -141,6 +198,11 @@ def main():
                     if view=='reports':
                         with page.expect_download() as download:page.get_by_text('Download CSV',exact=True).first.click()
                         print('DOWNLOAD',download.value.suggested_filename)
+                page.get_by_role('button',name='Log out').click()
+                assert page.url.endswith('/login') and page.request.get(base+'/api/dashboard').status==401
+                page.goto(base+'/?page=reports')
+                assert page.url.endswith('/login')
+                print('LOGOUT protected page and API verified')
                 browser.close()
                 assert not errors,errors
         finally:server.shutdown()

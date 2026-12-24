@@ -4,6 +4,14 @@ from pathlib import Path
 import backend.database as database
 import backend.config as config
 
+def signed_client(app):
+    # Unit/integration tests for protected routes use a signed test session.
+    client=app.test_client()
+    with client.session_transaction() as session:
+        session["user_id"]=1
+    return client
+
+
 class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -12,7 +20,7 @@ class ApiTests(unittest.TestCase):
         files.start()
         cls.addClassCleanup(files.stop)
         import backend.app as module
-        module.app.config['TESTING']=True; cls.app=module.app; cls.client=cls.app.test_client()
+        module.app.config['TESTING']=True; cls.app=module.app; cls.client=signed_client(cls.app)
     def test_dashboard_and_scenarios(self):
         self.assertEqual(self.client.get('/api/dashboard').status_code,200)
         r=self.client.post('/api/simulator/run',json={'scenario':'heavy_rain','station_id':'IN-GUW-01'})

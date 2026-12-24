@@ -3,6 +3,7 @@ from contextlib import contextmanager, closing
 from .config import DB_PATH
 
 SCHEMA = '''
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY  , username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sensors(id TEXT PRIMARY KEY, station_name TEXT NOT NULL, state TEXT NOT NULL, basin TEXT NOT NULL, latitude REAL, longitude REAL, active INTEGER NOT NULL DEFAULT 1, last_heartbeat TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS environmental_readings(id INTEGER PRIMARY KEY AUTOINCREMENT, station_id TEXT NOT NULL REFERENCES sensors(id), observed_at TEXT NOT NULL, rainfall_mm REAL, river_level_m REAL, temperature_c REAL, humidity_pct REAL, wind_speed_kmh REAL, source TEXT NOT NULL DEFAULT 'demonstration', simulated INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'valid', UNIQUE(station_id,observed_at));
 CREATE INDEX IF NOT EXISTS idx_readings_station_time ON environmental_readings(station_id,observed_at);
@@ -35,6 +36,19 @@ def init_db():
             from uuid import uuid4
             with closing(sqlite3.connect(str(DB_PATH)+'.'+uuid4().hex+'.bak')) as backup:
                 con.backup(backup)
+        users_schema=con.execute("SELECT sql FROM sqlite_master WHERE name='users'").fetchone()
+        if users_schema and 'CHECK(id=1)' in users_schema[0]:
+            from uuid import uuid4
+            with closing(sqlite3.connect(str(DB_PATH)+'.'+uuid4().hex+'.bak')) as backup:
+                con.backup(backup)
+            con.execute('BEGIN IMMEDIATE')
+            current=con.execute("SELECT sql FROM sqlite_master WHERE name='users'").fetchone()[0]
+            if 'CHECK(id=1)' in current:
+                con.execute('ALTER TABLE users RENAME TO legacy_users')
+                con.execute('CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL)')
+                con.execute('INSERT INTO users SELECT * FROM legacy_users')
+                con.execute('DROP TABLE legacy_users')
+            con.commit()
         con.executescript(SCHEMA)
         cols={r[1] for r in con.execute('PRAGMA table_info(environmental_readings)')}
         if 'received_at' not in cols:

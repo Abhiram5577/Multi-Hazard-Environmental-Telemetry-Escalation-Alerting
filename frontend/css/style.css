@@ -7,3 +7,147 @@
 .s-Recovered,.s-LOGGED{background:#e5f6f1;color:#188879}
 .s-SIMULATED{background:#e9f1ff;color:#4c79cb}
 .s-Unknown,.s-Unavailable{background:#edf0f4;color:#5f7288}
+
+
+
+/* Sign-in and account setup */
+.login-page{min-height:100vh;background:#eef3f6;color:#192e43;font-family:"Segoe UI",Arial,sans-serif}
+.auth-layout{min-height:100vh;display:grid;grid-template-columns:minmax(360px,1fr) minmax(400px,1fr)}
+.auth-brand-panel{isolation:isolate;overflow:hidden;position:relative;display:flex;flex-direction:column;padding:clamp(32px,5vw,76px);color:#e7f2f4;background:radial-gradient(ellipse at 110% 40%,#1d6c71 0,transparent 58%),linear-gradient(150deg,#10263d,#12384a 75%,#11514e)}
+.auth-brand-panel:before{content:"";position:absolute;z-index:-1;inset:0;opacity:.23;background:repeating-radial-gradient(ellipse at 106% 12%,transparent 0 29px,#89cfc4 30px 31px,transparent 32px 53px);mask-image:linear-gradient(125deg,transparent 40%,black)}
+.auth-brand,.auth-mobile-brand{display:flex;align-items:center;gap:12px;font-size:22px;font-weight:700;letter-spacing:-.5px}
+.auth-logo{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:#0e817b;color:white;font-size:27px}
+.auth-brand-content{margin:auto 0;padding:60px 0;max-width:510px}
+.auth-brand-content h2{font-size:clamp(34px,4.1vw,61px);line-height:1.08;font-weight:650;letter-spacing:-.045em;margin:0 0 24px;color:#fff}
+.auth-brand-content>p{font-size:16px;line-height:1.7;color:#c4dbe0;max-width:430px}
+.auth-capabilities{list-style:none;padding:0;margin:32px 0 0;display:grid;gap:14px}
+.auth-capabilities li{display:flex;align-items:center;gap:14px;padding:13px 16px;background:#d9ffff0c;border:1px solid #a2d6d525;border-radius:12px;max-width:420px}
+.auth-feature-icon{flex:none;display:grid;place-items:center;width:36px;height:36px;background:#51dbc626;color:#8ee8d4;border-radius:9px;font-size:19px}
+.auth-capabilities strong,.auth-capabilities small{display:block}.auth-capabilities strong{font-size:14px;color:#effcfa}.auth-capabilities small{margin-top:4px;font-size:12px;color:#b7d1d8}
+.auth-disclaimer{font-size:12px;display:flex;gap:8px;align-items:center;color:#bbd1d8;margin:0;line-height:1.6}
+.auth-form-side{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#fff;padding:56px clamp(28px,5vw,80px)}
+.auth-shell{width:100%;max-width:420px;margin:auto 0}
+.auth-shell h1{font:650 clamp(28px,3vw,38px)/1.15 "Segoe UI",Arial,sans-serif;letter-spacing:-1.1px;margin:0 0 10px;color:#142b41}
+.auth-intro{font-size:15px;color:#596d80;line-height:1.6;margin:0 0 32px}
+.auth-panel label{display:block;font-size:13px;font-weight:650;margin:20px 0 8px;color:#263d51}
+.auth-panel label:first-of-type{margin-top:0}
+.auth-panel input:not([type=hidden]){width:100%;min-width:0;background:#f9fbfc;padding:13px 14px;border:1px solid #cdd9e2;border-radius:9px;color:#142b41;font:inherit;line-height:1.4;transition:border-color .15s,box-shadow .15s}
+.auth-panel input::placeholder{color:#8293a2}
+.auth-panel input:focus{outline:0;border-color:#168c83;box-shadow:0 0 0 3px #168c831a;background:white}
+.password-field{position:relative;display:flex}.password-field input{padding-right:66px!important}
+.password-field button{position:absolute;right:4px;top:4px;bottom:4px;border:0;border-radius:7px;background:transparent;color:#366171;font:600 12px "Segoe UI",sans-serif;padding:0 10px;cursor:pointer}
+.password-field button:hover{background:#e6f2f2}
+.auth-panel small{display:block;margin-top:7px;color:#5a7082;font-size:12px}
+.auth-submit{display:flex;justify-content:center;align-items:center;gap:10px;width:100%;margin-top:26px;padding:14px 18px;border:0;border-radius:9px;background:#087d75;color:white;font:650 15px "Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 10px #087d7522}
+.auth-submit:hover{background:#076a64}.auth-submit span{font-size:18px}
+.auth-submit:focus-visible,.auth-panel button:focus-visible,.auth-link a:focus-visible{outline:3px solid #4599b8;outline-offset:3px}
+.auth-link{text-align:center;margin:24px 0 0;color:#617587;font-size:14px}.auth-link a{color:#087d75;font-weight:650;text-decoration:none}.auth-link a:hover{text-decoration:underline}
+.auth-error,.auth-success{padding:12px 14px;border-radius:9px;font-size:13px;line-height:1.5;margin:0 0 20px}
+.auth-error{background:#fff0ef;border:1px solid #f4d3d0;color:#a03839}.auth-success{background:#e6f6f1;border:1px solid #c8e9dc;color:#176652}
+.auth-note{font-size:12px;color:#687d8d;text-align:center;line-height:1.5;margin:40px 0 0}
+.auth-mobile-brand{display:none}
+@media(max-width:800px){.auth-layout{grid-template-columns:1fr}.auth-brand-panel{display:none}.auth-form-side{min-height:100vh;padding:32px 24px}.auth-mobile-brand{display:flex;align-self:center;margin-bottom:44px}.auth-note{margin-top:42px}}
+@media(max-width:380px){.auth-form-side{padding:24px 18px}.auth-mobile-brand{margin-bottom:28px}}
+
+/* Monitoring workspace */
+.console-page{background:#eef3f6;color:#192e43;font-family:"DM Sans","Segoe UI",Arial,sans-serif;font-size:14px}
+.console-page .sidebar{width:248px;padding:28px 16px;background:linear-gradient(160deg,#10263d,#133c4b);border-right:1px solid #22505b}
+.console-page .brand{margin:0 8px 44px;gap:10px;font:750 19px "Manrope","Segoe UI",sans-serif;letter-spacing:-.5px}
+.console-page .brand-icon{flex-shrink:0;background:#0e817b;width:40px;height:40px;border-radius:12px}
+.console-page .brand small{font-size:8px;letter-spacing:1.1px;color:#9bbdc4}
+.console-page .nav-caption{font-size:10px;color:#91b1bd}
+.console-page nav{gap:5px}
+.console-page nav a{align-items:center;padding:12px 13px;border-radius:9px;font-size:13px;line-height:1.35;color:#bed1dc}
+.console-page nav a i{width:22px;flex-shrink:0;font-style:normal;text-align:center;font-size:19px;line-height:1}
+.console-page nav a:hover{background:#ffffff10;color:white}
+.console-page nav a.active{color:#fff;background:#2c5c67;box-shadow:inset 3px 0 #78d9c7}
+.console-page nav a:focus-visible,.console-page button:focus-visible,.console-page a.btn:focus-visible{outline:2px solid #269eac;outline-offset:3px}
+.console-page .sidebar-foot{font-size:10px;border-top:1px solid #4b778066;color:#b6c9ce;line-height:1.6}
+.console-page .sidebar-foot p{font-size:11px;color:#a3c0c8}
+.console-page .main{margin-left:248px;padding:0 30px;min-width:0}
+.console-page .topbar{height:86px;margin:0 0 24px;border-bottom:1px solid #dbe5eb;gap:16px}
+.console-page .crumb{font-size:10px;letter-spacing:1px;color:#718796}
+.console-page .topbar h1{font:750 23px "Manrope","Segoe UI",sans-serif;letter-spacing:-.5px;color:#172f43}
+.console-page .top-actions{gap:10px;flex-shrink:0}
+.console-page .local-badge{color:#176c66;background:#dff1ed;font-size:10px;border-radius:20px;padding:8px 12px}
+.console-page .icon-button{width:38px;height:38px;border:1px solid #ccdce4;border-radius:9px;color:#355a6c}
+.console-page .btn{font:650 12px "DM Sans","Segoe UI",sans-serif;min-height:36px;padding:9px 13px;border-radius:8px;text-decoration:none;background:#176a90}
+.console-page .btn.teal{background:#087d75}
+.console-page .btn.secondary{background:#fff;color:#35586c;border:1px solid #d2e0e7}
+.console-page .btn.danger{background:#b94a50}
+.console-page .card{padding:20px;border:1px solid #dce6eb;border-radius:14px;box-shadow:0 3px 14px #17364708;min-width:0}
+.console-page .section-head{gap:12px;align-items:flex-start;margin-bottom:16px}
+.console-page .section-head h2,.console-page .card h2{font:750 15px "Manrope","Segoe UI",sans-serif;color:#193449;letter-spacing:-.15px}
+.console-page .section-head .subtle{margin:5px 0 0}
+.console-page .subtle{font-size:11px;color:#62778a;line-height:1.5}
+.console-page .input,.console-page select{font:13px "DM Sans","Segoe UI",sans-serif;border-color:#d0dde5;border-radius:8px;padding:10px;color:#374e62}
+.console-page .field label{font-size:12px;color:#456174;line-height:1.4}
+.console-page .callout{font-size:13px;line-height:1.65;background:#f8fcfd;border-color:#cddfe8;border-left-color:#0e817b;border-radius:8px;color:#405e70}
+.console-page .table-wrap{max-width:100%;overflow:auto}
+.console-page th{font-size:10px;color:#61788b;background:#f5f8fa;padding:12px 11px;letter-spacing:.4px}
+.console-page td{font-size:12px;color:#354e61;padding:13px 11px;border-bottom:1px solid #edf2f4;line-height:1.55}
+.console-page tbody tr:hover{background:#f6fafb}
+.console-page .status,.console-page .tier{font-size:10px;padding:4px 8px;border-radius:6px;white-space:nowrap}
+.console-page .scenario{padding:17px;border:1px solid #d8e5e9;border-radius:11px}
+.console-page .scenario strong{font-size:14px}.console-page .scenario span{font-size:12px;line-height:1.45;color:#62778a}
+.console-page .scenario:hover{border-color:#65aaa6;box-shadow:0 4px 15px #0e817b15}
+.console-page .result-box{font-size:12px}
+.console-page .empty{font-size:13px;color:#657e8c}
+.console-page footer{color:#60798b;font-size:11px;line-height:1.6}
+.overview-banner{position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(240px,.85fr);gap:26px;background:radial-gradient(ellipse at 108% 20%,#246c73,transparent 65%),linear-gradient(135deg,#142d44,#164950);padding:28px 30px;border-radius:16px;margin-bottom:20px;color:#edf8f7;align-items:center}
+.overview-banner:before{content:"";position:absolute;inset:0;z-index:-1;background:repeating-radial-gradient(ellipse at 105% -10%,transparent 0 23px,#92d8cd22 24px 25px,transparent 26px 43px);mask-image:linear-gradient(110deg,transparent 35%,black)}
+.overview-intro h2{font:750 clamp(25px,3vw,35px)/1.15 "Manrope","Segoe UI",sans-serif;color:#fff;letter-spacing:-.9px;margin:10px 0 8px}
+.overview-intro p{font-size:13px;line-height:1.6;color:#c2dce0;margin:0;max-width:440px}
+.overview-source{display:flex;align-items:center;gap:8px;color:#a9e2d5;font-weight:650;font-size:12px}
+.overview-source>span{width:8px;height:8px;border-radius:50%;background:#75d9c2}
+.overview-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:20px}
+.overview-banner .btn.teal{background:#daf4ed;color:#174d4d;border:1px solid #daf4ed}
+.overview-banner .btn.secondary{background:#ffffff11;border-color:#b4d6d35c;color:#f1fbfb}
+.network-summary{display:grid;grid-template-columns:1fr;gap:9px;background:#102c3e65;border:1px solid #a8d9da30;border-radius:12px;padding:15px 18px;backdrop-filter:blur(6px)}
+.network-summary>div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #c2e6e31f}
+.network-summary>div:last-child{border-bottom:none}
+.network-summary span{font-size:13px;color:#d1e5e9}.network-summary strong{font:750 24px "Manrope","Segoe UI",sans-serif;color:white}
+.network-summary small{font:500 14px "DM Sans","Segoe UI",sans-serif;color:#afccd3}
+.overview-metrics{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.console-page .overview-metrics .card{padding:16px 14px}
+.console-page .metric-icon{float:none;width:34px;height:34px;margin-bottom:13px;background:#e2f2ef;color:#158076;font-size:18px;border-radius:9px}
+.console-page .metric-label{font-size:10px;font-weight:700;letter-spacing:.25px;color:#526f80}
+.console-page .metric-val{font:750 clamp(19px,2.1vw,27px) "Manrope","Segoe UI",sans-serif;letter-spacing:-.6px;margin:6px 0;color:#193449;overflow-wrap:anywhere}
+.console-page .metric-foot{font-size:11px;color:#657e8b;line-height:1.4}
+.overview-primary{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+.overview-secondary{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+.console-page .map{height:335px;background:#e8eff2;border:1px solid #e0e9ed;border-radius:10px}
+.panel-chip{font-size:11px;background:#e9f2f3;color:#386773;padding:6px 9px;border-radius:8px;white-space:nowrap}
+.map-key{display:flex;flex-wrap:wrap;gap:8px 12px;margin-top:13px;font-size:11px;color:#547082}
+.map-key .dot{margin-right:4px}
+.risk-visual{position:relative;max-width:292px;margin:0 auto 16px}
+.risk-visual .chartbox{height:240px}
+.risk-total{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;pointer-events:none}
+.risk-total strong{font:750 35px "Manrope","Segoe UI",sans-serif;color:#1f4056;line-height:1.2}
+.risk-total small{font-size:12px;color:#617889}
+.chart-offline .chartbox{height:90px;visibility:hidden}
+.console-page .risk-legend{grid-template-columns:1fr 1fr;gap:10px 16px;font-size:12px;color:#4a6376}
+.risk-legend span{border-bottom:1px solid #e6edf1;padding:8px 0}
+.risk-legend .dot{width:9px;height:9px}
+.console-page .trendbox{min-height:220px;height:260px}
+.chart-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:9px;min-height:220px;height:100%;padding:18px;color:#678194}
+.chart-empty>span{display:grid;place-items:center;width:46px;height:46px;border-radius:12px;color:#288a84;background:#eef7f5;font-size:24px}
+.chart-empty strong{color:#2b4a60;font-size:14px}
+.chart-empty p{margin:0 0 4px;line-height:1.5;font-size:12px;color:#647c8a}
+.alert-list{padding:0;margin:0;list-style:none}
+.alert-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 0;border-bottom:1px solid #e5edf1}
+.alert-list li:last-child{border-bottom:none}.alert-list strong,.alert-list small{display:block}
+.alert-list small{color:#677e8e;font-size:11px;margin-top:4px}
+.station-location{color:#668092;font-size:11px}
+.source-label{display:inline-block;color:#476b7d;background:#edf4f6;padding:2px 7px;border-radius:5px;margin-top:4px}
+.station-card td:first-child{min-width:145px}
+@media(max-width:1250px){.overview-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.console-page .main{padding:0 22px}}
+@media(max-width:1000px){.overview-primary,.overview-secondary{grid-template-columns:minmax(0,1fr)}.overview-banner{grid-template-columns:minmax(0,1fr)}.network-summary{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.network-summary>div{display:block;border-bottom:none;border-right:1px solid #c2e6e31f;padding:4px 10px 4px 0}.network-summary>div:last-child{border:0}.network-summary span,.network-summary strong{display:block}.network-summary span{font-size:11px}.network-summary strong{margin-top:5px}}
+@media(max-width:760px){.console-page .sidebar{width:60px;padding:18px 6px}.console-page .brand{margin:0 auto 30px}.console-page .brand-icon{width:39px;height:39px}.console-page nav a{padding:13px 0;justify-content:center}.console-page nav a i{font-size:20px}.console-page .main{margin-left:60px;padding:0 12px}.console-page .topbar{height:76px;margin-bottom:14px;gap:7px}.console-page .topbar h1{font-size:18px}.console-page .top-actions{gap:6px}.console-page .local-badge{display:none}.overview-banner{padding:20px 16px;gap:17px}.overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.console-page .card{padding:14px}.console-page .overview-metrics .card{padding:12px}.console-page .map{height:290px}.console-page .two,.console-page .three,.console-page .pagegrid{grid-template-columns:minmax(0,1fr)}.console-page .section-head{flex-wrap:wrap}.network-summary{padding:10px;gap:7px}.network-summary strong{font-size:19px}.network-summary span{font-size:10px}.overview-intro p{font-size:12px}}
+@media(max-width:390px){.console-page .topbar h1{font-size:16px}.console-page .crumb{font-size:9px}.console-page .top-actions .icon-button{width:32px;height:34px}.console-page .btn{font-size:11px;padding:8px 10px}.network-summary{grid-template-columns:1fr}.network-summary>div{display:flex;border-right:0;border-bottom:1px solid #c2e6e31f}.overview-metrics{grid-template-columns:1fr}}
+
+.station-risk summary{cursor:pointer;list-style-position:inside;white-space:normal;min-width:185px}
+.station-risk summary small{color:#60788a;font-size:11px}
+.station-risk[open] summary{margin-bottom:9px}
+.station-risk summary:focus-visible{outline:2px solid #269eac;outline-offset:3px}
+.console-page footer #updated{color:#60798b}

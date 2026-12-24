@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from datetime import datetime,timezone,timedelta
 from backend import database
+from test_api import signed_client
 
 class ProductionPaths(unittest.TestCase):
     def setUp(self):
@@ -19,7 +20,15 @@ class ProductionPaths(unittest.TestCase):
         from backend.app import app,seed
         database.init_db()
         seed()
-        self.c=app.test_client()
+        self.c=signed_client(app)
+        # These regression cases start with a known, previously confirmed Normal baseline.
+        # Fresh-install behavior is exercised independently in the browser test.
+        stamp=datetime.now(timezone.utc).isoformat()
+        with database.connect() as db:
+            for station, in db.execute("SELECT id FROM sensors").fetchall():
+                reading=db.execute("INSERT INTO environmental_readings(station_id,observed_at,rainfall_mm,river_level_m,temperature_c,source,simulated) VALUES(?,?,2,1,25,'SIMULATED',1)",(station,stamp))
+                db.execute("INSERT INTO risk_assessments(station_id,reading_id,assessed_at,risk_level,score,explanation) VALUES(?,?,?,'Normal',0,'QA baseline')",(station,reading.lastrowid,stamp))
+                db.execute("UPDATE sensors SET last_heartbeat=? WHERE id=?",(stamp,station))
         self.station='IN-GUW-01'
     def sim(self,key):
         r=self.c.post('/api/simulator/run',json=dict(station_id=self.station,scenario=key))
@@ -53,7 +62,7 @@ class ProductionPaths(unittest.TestCase):
         from backend.app import app
         self.sim('multiple_hazards')
         reading=dict(station_id=self.station,observed_at=datetime.now(timezone.utc).isoformat(),rainfall_mm=100,river_level_m=9)
-        def submit(_):return app.test_client().post('/api/readings',json=reading).status_code
+        def submit(_):return signed_client(app).post('/api/readings',json=reading).status_code
         with ThreadPoolExecutor(4) as pool:
             self.assertEqual(sorted(pool.map(submit,range(4))),[201,409,409,409])
         self.assertEqual(len(self.get('incidents')),1)
@@ -99,7 +108,7 @@ class ProductionPaths(unittest.TestCase):
     def test_process_restart(self):
         import subprocess,os,sys
         env=dict(os.environ,APP_DB_PATH=str(database.DB_PATH))
-        script="from backend.app import app;c=app.test_client();print(c.post('/api/simulator/run',json={'scenario':'multiple_hazards'}).json['risk_level'],len(c.get('/api/incidents').json))"
+        script="import sys;sys.path.insert(0,'tests');from test_api import signed_client;from backend.app import app;c=signed_client(app);print(c.post('/api/simulator/run',json={'scenario':'multiple_hazards'}).json['risk_level'],len(c.get('/api/incidents').json))"
         for expected in ['Normal 0','Critical 1','Critical 1']:
             self.assertEqual(subprocess.check_output([sys.executable,'-c',script],env=env,text=True).strip(),expected)
     def test_worker_stale_no_browser(self):
@@ -432,7 +441,7 @@ class ProductionPaths(unittest.TestCase):
         self.c.patch('/api/incidents/'+episode,json={'resolution_status':'Investigating'})
         self.sim('recovery')
         expected=[self.get('incidents'),self.get('alerts'),self.get('incidents/'+episode+'/events')]
-        script=f"import json;from backend.app import app;c=app.test_client();print(json.dumps([c.get('/api/incidents').json,c.get('/api/alerts').json,c.get('/api/incidents/{episode}/events').json]))"
+        script=f"import json;import sys;sys.path.insert(0,'tests');from test_api import signed_client;from backend.app import app;c=signed_client(app);print(json.dumps([c.get('/api/incidents').json,c.get('/api/alerts').json,c.get('/api/incidents/{episode}/events').json]))"
         actual=json.loads(subprocess.check_output([sys.executable,'-c',script],env=dict(os.environ,APP_DB_PATH=str(database.DB_PATH)),text=True))
         self.assertEqual(actual,expected)
 

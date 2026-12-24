@@ -1,18 +1,10 @@
-"""Local notification log, written in the same transaction as the episode."""
+"""Local notification records, committed in the same transaction as an episode."""
 class LocalNotifications:
     def log(self, db, incident, station, stamp, tier, message, simulated):
-        # High cannot be logged after Critical; each severity is logged at most once.
-        existing = db.execute(
-            "SELECT 1 FROM alerts WHERE incident_id=? AND (risk_level=? OR risk_level='Critical')",
-            (incident, tier),
-        ).fetchone()
-        if existing:
+        if any(row['risk_level'] in (tier, 'Critical') for row in db.list('alerts', incident_id=incident)):
             return None
-        status = 'SIMULATED' if simulated else 'LOGGED'
-        return db.execute(
-            'INSERT INTO alerts(incident_id,station_id,created_at,risk_level,message,status) VALUES(?,?,?,?,?,?)',
-            (incident, station, stamp, tier, message, status),
-        ).lastrowid
+        return db.insert('alerts', incident_id=incident, station_id=station, created_at=stamp,
+                         risk_level=tier, message=message, status='SIMULATED' if simulated else 'LOGGED')['id']
 
 
 notifications = LocalNotifications()

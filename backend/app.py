@@ -1,44 +1,40 @@
 import math
+import sqlite3
 import csv, io, json, uuid
 from datetime import datetime, timezone, timedelta
 from flask import Flask, jsonify, request, send_file
 from backend.services.health import sensor_snapshot, record_health, sweep
 from backend.services.incidents import incident_history, event_history, update_manual_status
+from backend.auth import configure_auth
 from backend.config import DEFAULT_SETTINGS
-from backend.database import connect, init_db
+from backend.adapters.repository import (transaction, initialize, latest_readings, latest_assessment, station_details,
+                                         StorageUnavailable, StorageConflict, StorageLimit, utc_stamp, DATABASE_BACKEND)
 from backend.modules.risk_engine import assess, LEVELS, confirmation_details
-from backend.adapters.repository import repository
+
 from backend.adapters.storage import storage
 
 app = Flask(__name__, static_folder='../frontend', static_url_path='')
+configure_auth(app)
 app.config['MAX_CONTENT_LENGTH'] = 20 * 1024 * 1024
 
 def now_iso(): return datetime.now(timezone.utc).isoformat(timespec='microseconds')
 
 def settings_dict(db):
     out=DEFAULT_SETTINGS.copy()
-    for r in db.execute('SELECT key,value FROM application_settings'):
+    for r in db.list('application_settings'):
         val=r['value']
         out[r['key']] = json.loads(val)
     return out
 
 def seed():
     stations=[('IN-DEL-01','Delhi Central','Delhi','Yamuna',28.6139,77.2090),('IN-MUM-01','Mumbai Coast','Maharashtra','Coastal West',19.0760,72.8777),('IN-GUW-01','Guwahati Riverfront','Assam','Brahmaputra',26.1445,91.7362),('IN-KOL-01','Kolkata East','West Bengal','Ganga',22.5726,88.3639),('IN-CHN-01','Chennai South','Tamil Nadu','Coastal East',13.0827,80.2707),('IN-BLR-01','Bengaluru South','Karnataka','Cauvery',12.9716,77.5946)]
-    samples=[(4.0,3.1,31,55,11),(12.0,2.0,32,68,18),(18.0,4.7,29,83,15),(8.5,3.8,30,73,12),(5.0,2.2,34,62,21),(2.0,1.8,27,48,8)]
-    with connect() as db:
-        for st in stations:
-            db.execute('INSERT OR IGNORE INTO sensors(id,station_name,state,basin,latitude,longitude,active,last_heartbeat) VALUES(?,?,?,?,?,?,1,?)',(*st,now_iso()))
-        if db.execute('SELECT count(*) FROM environmental_readings').fetchone()[0] == 0:
-            stamp=now_iso()
-            for st,v in zip(stations,samples):
-                db.execute('INSERT INTO environmental_readings(station_id,observed_at,rainfall_mm,river_level_m,temperature_c,humidity_pct,wind_speed_kmh,source,simulated) VALUES(?,?,?,?,?,?,?,?,?)',(st[0],stamp,*v,'DEMONSTRATION',0))
-        for k,v in DEFAULT_SETTINGS.items(): db.execute('INSERT OR IGNORE INTO application_settings(key,value) VALUES(?,?)',(k,json.dumps(v)))
-        if db.execute('SELECT count(*) FROM risk_assessments').fetchone()[0] == 0:
-            cfg=settings_dict(db)
-            for row in db.execute("SELECT id,station_id,rainfall_mm,river_level_m,temperature_c FROM environmental_readings WHERE source='DEMONSTRATION' AND historical=0 AND status='valid'"):
-                result=assess(dict(row),cfg)
-                if result['score'] is None: continue
-                db.execute('INSERT INTO risk_assessments(station_id,reading_id,assessed_at,risk_level,score,explanation) VALUES(?,?,?,?,?,?)',(row['station_id'],row['id'],now_iso(),result['risk_level'],result['score'],result['explanation']))
+    with transaction(write=True) as db:
+        for station in stations:
+            if not db.get('sensors', id=station[0]):
+                db.insert('sensors', **dict(zip(('id','station_name','state','basin','latitude','longitude'),station)))
+        for key,value in DEFAULT_SETTINGS.items():
+            if not db.get('application_settings', key=key):
+                db.insert('application_settings', key=key, value=json.dumps(value))
 
 @app.get('/')
 def index(): return app.send_static_file('index.html')
@@ -47,21 +43,22 @@ def frontend(path): return app.send_static_file(path)
 
 @app.get('/api/dashboard')
 def dashboard():
-    with connect() as db:
-        db.execute('BEGIN')
-        readings=repository.latest_readings(db)
-        st=[dict(r) for r in db.execute('SELECT * FROM sensors ORDER BY state,station_name')]
-        incidents=[dict(r) for r in db.execute('SELECT i.*,s.station_name,s.state FROM incidents i JOIN sensors s ON s.id=i.station_id ORDER BY created_at DESC LIMIT 8')]
+    with transaction() as db:
+        readings=latest_readings(db)
+        st=sorted(db.list('sensors'), key=lambda row:(row['state'],row['station_name']))
+        incidents=sorted(station_details(db,'incidents'), key=lambda row:row['created_at'], reverse=True)[:8]
         cfg=settings_dict(db)
-        overrides={r['station']:dict(zip(('river_low_m','river_moderate_m','river_high_m'),(r['low'],r['moderate'],r['high']))) for r in db.execute('SELECT * FROM river_limits')}
-        states={r['station']:dict(r) for r in db.execute('SELECT * FROM confirmation')}
+        overrides={r['station']:{'river_'+key+'_m':r[key] for key in ('low','moderate','high')} for r in db.list('river_limits')}
+        states={r['station']:r for r in db.list('confirmation')}
         baselines={}
         for reading in readings:
             if reading['station_id'] not in states:
-                baseline=db.execute('SELECT risk_level FROM risk_assessments WHERE reading_id=? ORDER BY id DESC LIMIT 1',(reading['id'],)).fetchone()
-                if baseline: baselines[reading['id']]=baseline[0]
-        recent=[dict(r) for r in db.execute('SELECT a.*,s.station_name FROM alerts a JOIN sensors s ON s.id=a.station_id ORDER BY a.id DESC LIMIT 8')]
-        trends=[dict(r) for r in db.execute("SELECT observed_at,rainfall_mm,river_level_m FROM environmental_readings WHERE station_id=(SELECT min(id) FROM sensors) AND historical=0 AND status='valid' ORDER BY observed_at DESC LIMIT 30")][::-1]
+                baseline=latest_assessment(db,reading)
+                if baseline: baselines[reading['id']]=baseline['risk_level']
+        recent=sorted(station_details(db,'alerts'), key=lambda row:row['id'], reverse=True)[:8]
+        first=min((row['id'] for row in st), default=None)
+        samples=db.list('environmental_readings', station_id=first, historical=0, status='valid') if first else []
+        trends=[{k:r[k] for k in ('observed_at','rainfall_mm','river_level_m')} for r in sorted(samples,key=lambda r:utc_stamp(r['observed_at']))[-30:]]
         st=[sensor_snapshot(db,s,cfg,datetime.now(timezone.utc)) for s in st]
     counts={}; health=[]; enriched=[]
     for s in st:
@@ -85,7 +82,7 @@ def dashboard():
         counts[r['risk_level']]=counts.get(r['risk_level'],0)+1
     vals=lambda field:[r[field] for r in enriched if r['sensor_status']=='Active' and r.get(field) is not None]
     avg=lambda a:round(sum(a)/len(a),1) if a else None
-    return jsonify({'stations':st,'readings':enriched,'metrics':{'station_count':len(st),'rainfall_mm':avg(vals('rainfall_mm')),'river_level_m':avg(vals('river_level_m')),'temperature_c':avg(vals('temperature_c')),'sensor_health_pct':round(100*sum(health)/len(health)) if health else 0},'risk_distribution':counts,'incidents':incidents,'last_update':max((r['observed_at'] for r in readings),default=None),'alerts':recent,'trends':trends,'refresh_seconds':cfg['refresh_seconds'],'demonstration':all(r['source']=='DEMONSTRATION' for r in readings)})
+    return jsonify({'stations':st,'readings':enriched,'metrics':{'station_count':len(st),'rainfall_mm':avg(vals('rainfall_mm')),'river_level_m':avg(vals('river_level_m')),'temperature_c':avg(vals('temperature_c')),'sensor_health_pct':round(100*sum(health)/len(health)) if health else 0},'risk_distribution':counts,'incidents':incidents,'last_update':max((r['observed_at'] for r in readings),default=None),'alerts':recent,'trends':trends,'refresh_seconds':cfg['refresh_seconds'],'demonstration':bool(readings) and all(r['source']=='DEMONSTRATION' for r in readings)})
 
 @app.get('/api/readings')
 def readings():
@@ -94,10 +91,9 @@ def readings():
 @app.post('/api/simulator/cycle')
 def simulated_cycle():
     from backend.services.simulation import generate_reading
-    with connect() as db:
-        stations = [row['id'] for row in db.execute('SELECT id FROM sensors WHERE active=1 ORDER BY id')]
-    previous = {row['station_id']: row for row in repository.latest_readings()
-                if row['simulated'] and row['status']=='valid'}
+    with transaction() as db:
+        stations = sorted(row['id'] for row in db.list('sensors',active=1))
+        previous = {row['station_id']:row for row in latest_readings(db) if row['simulated'] and row['status']=='valid'}
     saved, errors = [], []
     for station in stations:
         reading = generate_reading(station, previous.get(station))
@@ -113,8 +109,7 @@ def add_reading():
     return process_reading(request.get_json(silent=True))
 
 def unavailable_result(db, station, cfg, reason):
-    state=db.execute('SELECT confirmed,episode FROM confirmation WHERE station=? AND hazard=?',
-                     (station,'Environmental')).fetchone()
+    state=db.get('confirmation', station=station, hazard='Environmental')
     assessment=assess({},cfg)
     assessment['explanation']=reason
     details=confirmation_details(assessment,state['confirmed'] if state else 'Unavailable',0,cfg['persistence_count'])
@@ -127,12 +122,11 @@ def process_reading(data, *, stale_probe=False):
     from backend.services.ingestion import ingest
     import sqlite3
     try:
-        with connect() as db:
-            db.execute('BEGIN IMMEDIATE')
+        with transaction(write=True) as db:
             cfg=settings_dict(db)
             result=ingest(db,data,cfg,now_iso(),stale_probe=stale_probe)
-            saved=dict(db.execute('SELECT observed_at,received_at,source,simulated,status FROM environmental_readings WHERE id=?',
-                                  (result['id'],)).fetchone())
+            record=db.get('environmental_readings', station_id=data['station_id'], id=result['id'])
+            saved={key:record[key] for key in ('observed_at','received_at','source','simulated','status')}
             health=record_health(db,data['station_id'],cfg,datetime.now(timezone.utc),saved['source'])
             if 'confirmation_status' not in result:
                 result.update(unavailable_result(db,data['station_id'],cfg,result['explanation']))
@@ -147,15 +141,13 @@ def process_reading(data, *, stale_probe=False):
         station=data.get('station_id') if isinstance(data,dict) else None
         result=dict(error=str(ex))
         if isinstance(station,str):
-            with connect() as db:
-                db.execute('BEGIN IMMEDIATE')
-                if db.execute('SELECT 1 FROM sensors WHERE id=?',(station,)).fetchone():
+            with transaction(write=True) as db:
+                if db.get('sensors',id=station):
                     receipt=now_iso()
                     source='SIMULATED' if data.get('simulated') is True or data.get('source')=='SIMULATED' else str(data.get('source','manual'))
-                    rejected=db.execute('INSERT INTO rejected_packets(station,received,reason,source) VALUES(?,?,?,?)',
-                                        (station,receipt,str(ex),source)).lastrowid
-                    db.execute('UPDATE sensors SET last_heartbeat=? WHERE id=?',(receipt,station))
-                    db.execute('UPDATE confirmation SET qualifying=0 WHERE station=?',(station,))
+                    rejected=db.insert('rejected_packets',station=station,received=receipt,reason=str(ex),source=source)['id']
+                    db.update('sensors',{'id':station},last_heartbeat=receipt)
+                    db.update('confirmation',{'station':station},qualifying=0)
                     cfg=settings_dict(db)
                     health=record_health(db,station,cfg,datetime.now(timezone.utc),source)
                     result.update(unavailable_result(db,station,cfg,str(ex)))
@@ -169,27 +161,37 @@ def historical():
     page=request.args.get('page',1,type=int)
     size=request.args.get('page_size',100,type=int)
     if page<1 or not 1<=size<=1000: return jsonify(error='Invalid page or page size'),400
-    with connect() as db: stations=[dict(r) for r in db.execute('SELECT id,station_name,state,basin FROM sensors')]
+    with transaction() as db: stations=[{k:r[k] for k in ('id','station_name','state','basin')} for r in db.list('sensors')]
     return jsonify(rows=rows[(page-1)*size:page*size],total=len(rows),page=page,stations=stations,gaps=gaps)
 
 def history_records():
     from backend.services.ingestion import FIELDS
     from flask import abort
-    sql='SELECT r.*,s.station_name,s.state,s.basin FROM environmental_readings r JOIN sensors s ON s.id=r.station_id WHERE 1=1'
-    args=[]
-    for key,clause in [('start','date(observed_at)>=?'),('end','date(observed_at)<=?'),('state','s.state=?'),('basin','s.basin=?'),('station_id','s.id=?'),('frequency','r.frequency=?')]:
-        if request.args.get(key): sql+=' AND '+clause; args.append(request.args[key])
     param=request.args.get('parameter')
-    if param:
-        if param not in FIELDS: abort(400,description='Unknown parameter')
-        sql+=' AND '+param+' IS NOT NULL'
-    with connect() as db: rows=[dict(r) for r in db.execute(sql+' ORDER BY julianday(observed_at) DESC,r.id DESC',args)]
+    if param and param not in FIELDS:
+        abort(400,description='Unknown parameter')
+    filters={k:request.args[k] for k in ('station_id','frequency') if request.args.get(k)}
+    with transaction() as db:
+        stations={r['id']:r for r in db.list('sensors')}
+        readings=db.list('environmental_readings', **filters)
+        rows=[]
+        for reading in readings:
+            station=stations.get(reading['station_id'])
+            if not station:
+                continue
+            stamp=utc_stamp(reading['observed_at']).date().isoformat()
+            if request.args.get('start') and stamp<request.args['start']: continue
+            if request.args.get('end') and stamp>request.args['end']: continue
+            if any(request.args.get(k) and station[k]!=request.args[k] for k in ('state','basin')): continue
+            if param and reading[param] is None: continue
+            rows.append(dict(reading, **{k:station[k] for k in ('station_name','state','basin')}))
+    rows.sort(key=lambda r:(utc_stamp(r['observed_at']),r['id']),reverse=True)
     gaps=[]; previous={}
     for row in reversed(rows):
         freq=row['frequency']
         if freq not in ('daily','hourly'): continue
         key=(row['station_id'],freq,row['source'])
-        stamp=datetime.fromisoformat(row['observed_at'])
+        stamp=utc_stamp(row['observed_at'])
         step=86400 if freq=='daily' else 3600
         if key in previous:
             missing=int((stamp-previous[key]).total_seconds()//step)-1
@@ -218,10 +220,12 @@ def upload_csv():
             pending.append((row['station_id'],row['observed_at'],*(row[k] for k in FIELDS),row.get('source') or f.filename,frequency,upload_id,original))
         except (ValueError,TypeError,OverflowError) as ex: errors.append(dict(row=ix,error=str(ex)))
     if errors: return jsonify(error='Invalid CSV rows',inserted=0,errors=errors),400
+    if DATABASE_BACKEND=='dynamodb' and len(pending)>99:
+        return jsonify(error='DynamoDB CSV imports are limited to 99 rows per atomic upload. Split the file into smaller batches.',inserted=0),400
     try:
-        with connect() as db:
+        with transaction(write=True) as db:
             for ix,record in enumerate(pending,2):
-                db.execute('INSERT INTO environmental_readings(station_id,observed_at,rainfall_mm,river_level_m,temperature_c,humidity_pct,wind_speed_kmh,source,frequency,upload_id,original_stamp,historical) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)',record)
+                db.insert('environmental_readings', **dict(zip(('station_id','observed_at',*FIELDS,'source','frequency','upload_id','original_stamp'),record)), historical=1)
             storage.save_dataset(upload_id+'_'+f.filename,raw)
     except sqlite3.IntegrityError as ex:
         return jsonify(error='Duplicate observation or unknown station',inserted=0,errors=[dict(row=ix,error=str(ex))]),409 if 'UNIQUE' in str(ex) else 400
@@ -229,27 +233,26 @@ def upload_csv():
 
 @app.get('/api/sensors')
 def sensors():
-    with connect() as db:
+    with transaction() as db:
         cfg=settings_dict(db)
         stations=[sensor_snapshot(db,s,cfg,datetime.now(timezone.utc))
-                  for s in db.execute('SELECT * FROM sensors ORDER BY station_name').fetchall()]
+                  for s in sorted(db.list('sensors'),key=lambda row:row['station_name'])]
     return jsonify(sensors=stations,settings=cfg)
 
 @app.get('/api/sensors/<station>/health-history')
 def health_history(station):
-    with connect() as db:
-        if not db.execute('SELECT 1 FROM sensors WHERE id=?',(station,)).fetchone():
+    with transaction() as db:
+        if not db.get('sensors',id=station):
             return jsonify(error='Unknown station'),404
-        return jsonify([dict(row) for row in db.execute(
-            'SELECT stamp,status,source FROM health_events WHERE station=? ORDER BY id DESC',(station,))])
+        return jsonify([{k:row[k] for k in ('stamp','status','source')} for row in sorted(db.list('health_events',station=station),key=lambda row:row['id'],reverse=True)])
 
 @app.patch('/api/sensors/<station>/active')
 def set_sensor_active(station):
     data=request.get_json()
     if type(data.get('active')) is not bool:
         return jsonify(error='active must be boolean'),400
-    with connect() as db:
-        if not db.execute('UPDATE sensors SET active=? WHERE id=?',(int(data['active']),station)).rowcount:
+    with transaction(write=True) as db:
+        if not db.update('sensors',{'id':station},active=int(data['active'])):
             return jsonify(error='Unknown station'),404
         health=record_health(db,station,settings_dict(db),datetime.now(timezone.utc))
     return jsonify(station_id=station,sensor_status=health)
@@ -261,30 +264,31 @@ def create_sensor():
     for key,limit in [('latitude',90),('longitude',180)]:
         if key in d and (type(d[key]) not in (float,int) or not -limit<=d[key]<=limit): return jsonify(error='Invalid '+key),400
     try:
-        with connect() as db: db.execute('INSERT INTO sensors(id,station_name,state,basin,latitude,longitude,active,last_heartbeat) VALUES(?,?,?,?,?,?,1,?)',(d['id'],d['station_name'],d['state'],d['basin'],d.get('latitude'),d.get('longitude'),None))
-    except Exception: return jsonify({'error':'Station ID already exists or coordinates are invalid'}),409
+        with transaction(write=True) as db: db.insert('sensors', **{key:d.get(key) for key in ('id','station_name','state','basin','latitude','longitude')})
+    except sqlite3.IntegrityError: return jsonify({'error':'Station ID already exists or coordinates are invalid'}),409
     return jsonify({'id':d['id']}),201
 
 @app.get('/api/incidents')
 def incidents():
-    with connect() as db:
-        db.execute('BEGIN')
+    with transaction() as db:
         return jsonify(incident_history(db))
 @app.patch('/api/incidents/<incident_id>')
 def update_incident(incident_id):
     d=request.get_json(silent=True) or {}; state=d.get('resolution_status')
     if state not in ('Open','Investigating','Resolved'): return jsonify({'error':'resolution_status must be Open, Investigating or Resolved'}),400
-    with connect() as db:
+    with transaction(write=True) as db:
         changed=update_manual_status(db,incident_id,state,now_iso())
         if changed is None: return jsonify(error='Incident not found'),404
     return jsonify(id=incident_id,resolution_status=state,changed=changed)
 @app.get('/api/alerts')
 def alerts():
-    with connect() as db:
-        return jsonify([dict(r) for r in db.execute('''SELECT a.*,s.station_name,s.state,e.reading_id,r.observed_at
-            FROM alerts a JOIN sensors s ON s.id=a.station_id
-            LEFT JOIN episode_events e ON e.alert_id=a.id
-            LEFT JOIN environmental_readings r ON r.id=e.reading_id ORDER BY a.created_at DESC,a.id DESC''')])
+    with transaction() as db:
+        result=[]
+        for alert in station_details(db,'alerts'):
+            event=db.get('episode_events',episode=alert['incident_id'],alert_id=alert['id'])
+            reading=db.get('environmental_readings',station_id=alert['station_id'],id=event['reading_id']) if event and event['reading_id'] is not None else None
+            result.append(dict(alert,reading_id=event['reading_id'] if event else None,observed_at=reading['observed_at'] if reading else None))
+        return jsonify(sorted(result,key=lambda row:(row['created_at'],row['id']),reverse=True))
 
 @app.get('/api/simulator/scenarios')
 def scenario_catalog():
@@ -293,18 +297,17 @@ def scenario_catalog():
 
 
 def simulate_missing_contact(station):
-    with connect() as db:
-        db.execute('BEGIN IMMEDIATE')
+    with transaction(write=True) as db:
         cfg=settings_dict(db)
         now=datetime.now(timezone.utc)
         old=(now-timedelta(minutes=cfg['heartbeat_timeout_minutes']+1)).isoformat(timespec='microseconds')
         # Leave a missing contact absent and only move a recent contact backwards for the probe.
-        db.execute("""UPDATE sensors SET last_heartbeat=CASE
-            WHEN last_heartbeat IS NULL OR last_heartbeat<? THEN last_heartbeat ELSE ? END WHERE id=?""",
-            (old,old,station))
+        sensor=db.get('sensors',id=station)
+        if sensor['last_heartbeat'] and sensor['last_heartbeat']>=old:
+            db.update('sensors',{'id':station},last_heartbeat=old)
         health=record_health(db,station,cfg,now,'SIMULATED')
         result=unavailable_result(db,station,cfg,f'Simulated missed contact; health monitor classified {health}.')
-        snapshot=sensor_snapshot(db,db.execute('SELECT * FROM sensors WHERE id=?',(station,)).fetchone(),cfg,now)
+        snapshot=sensor_snapshot(db,db.get('sensors',id=station),cfg,now)
         return dict(result,sensor_status=health,source='SIMULATED',simulated=True,status='no packet',
                     last_heartbeat=snapshot['last_heartbeat'],last_observation=snapshot['last_observation'])
 
@@ -319,8 +322,8 @@ def simulate():
         return jsonify(error='Unknown scenario'),400
     if not isinstance(station,str):
         return jsonify(error='Invalid station'),400
-    with connect() as db:
-        sensor=db.execute('SELECT * FROM sensors WHERE id=?',(station,)).fetchone()
+    with transaction() as db:
+        sensor=db.get('sensors',id=station)
         if not sensor:
             return jsonify(error='Unknown station'),404
         if not sensor['active']:
@@ -356,8 +359,8 @@ def simulate():
 
 @app.post('/api/sensors/<station>/heartbeat')
 def heartbeat(station):
-    with connect() as db:
-        if not db.execute('UPDATE sensors SET last_heartbeat=? WHERE id=?',(now_iso(),station)).rowcount: return jsonify(error='Unknown station'),404
+    with transaction(write=True) as db:
+        if not db.update('sensors',{'id':station},last_heartbeat=now_iso()): return jsonify(error='Unknown station'),404
         health=record_health(db,station,settings_dict(db),datetime.now(timezone.utc))
     return jsonify(station=station,sensor_status=health)
 
@@ -367,23 +370,22 @@ def station_thresholds(station):
     limits=[payload.get(k) for k in ('low','moderate','high')]
     if any(type(v) not in (float,int) for v in limits) or not 0<=limits[0]<limits[1]<limits[2]<=100:
         return jsonify(error='Expected increasing river limits in meters'),400
-    with connect() as db:
-        if not db.execute('SELECT 1 FROM sensors WHERE id=?',(station,)).fetchone(): return jsonify(error='Unknown station'),404
-        db.execute('BEGIN IMMEDIATE')
-        old=db.execute('SELECT low,moderate,high FROM river_limits WHERE station=?',(station,)).fetchone()
-        if not old or list(old)!=limits:
-            db.execute('UPDATE confirmation SET qualifying=0 WHERE station=?',(station,))
-        db.execute('INSERT OR REPLACE INTO river_limits VALUES(?,?,?,?)',(station,*limits))
+    with transaction(write=True) as db:
+        if not db.get('sensors',id=station): return jsonify(error='Unknown station'),404
+        old=db.get('river_limits',station=station)
+        if not old or [old[k] for k in ('low','moderate','high')]!=limits:
+            db.update('confirmation',{'station':station},qualifying=0)
+        db.upsert('river_limits',station=station,**dict(zip(('low','moderate','high'),limits)))
     return jsonify(station=station,limits=limits)
 
 @app.get('/api/severity-matrix')
 def severity_matrix():
-    with connect() as db:
-        return jsonify(settings=settings_dict(db), river_overrides=[dict(r) for r in db.execute('SELECT * FROM river_limits')])
+    with transaction() as db:
+        return jsonify(settings=settings_dict(db), river_overrides=db.list('river_limits'))
 
 @app.get('/api/settings')
 def get_settings():
-    with connect() as db: return jsonify(settings_dict(db))
+    with transaction() as db: return jsonify(settings_dict(db))
 @app.post('/api/settings')
 def save_settings():
     d=request.get_json(silent=True) or {}; allowed=set(DEFAULT_SETTINGS)
@@ -394,8 +396,7 @@ def save_settings():
         elif isinstance(DEFAULT_SETTINGS[k],bool):
             if not isinstance(v,bool): return jsonify({'error':f'{k} must be boolean'}),400
         elif type(v) not in (int,float) or not math.isfinite(v) or v<(-60 if k=='temperature_high_c' else 0): return jsonify({'error':f'{k} outside allowed range'}),400
-    with connect() as db:
-        db.execute('BEGIN IMMEDIATE')
+    with transaction(write=True) as db:
         previous=settings_dict(db)
         cfg=dict(previous,**d)
         if cfg['rain_high_mm']>2000 or cfg['river_high_m']>100 or cfg['temperature_high_c']>65:
@@ -406,8 +407,8 @@ def save_settings():
             if type(cfg[key]) is not int or not 1<=cfg[key]<=(100 if key=='persistence_count' else 86400): return jsonify(error='Invalid '+key),400
         risk_keys=[key for key in DEFAULT_SETTINGS if key.startswith(('rain_','river_','temperature_'))]+['persistence_count','heartbeat_timeout_minutes','sensor_timeout_minutes']
         if any(cfg[key]!=previous[key] for key in risk_keys):
-            db.execute('UPDATE confirmation SET qualifying=0')
-        for k,v in d.items(): db.execute('INSERT INTO application_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(k,json.dumps(v)))
+            db.update('confirmation',{},qualifying=0)
+        for k,v in d.items(): db.upsert('application_settings',key=k,value=json.dumps(v))
         return jsonify(settings_dict(db))
 
 @app.get('/api/reports')
@@ -416,11 +417,17 @@ def reports(): return jsonify({'available':['daily','historical','incidents','al
 def export_report(kind,fmt):
     tables={'daily':('environmental_readings','observed_at'),'historical':('environmental_readings','observed_at'),'incidents':('incidents','created_at'),'alerts':('alerts','created_at'),'sensors':('sensors','created_at')}
     if kind not in tables or fmt not in ('csv','pdf'): return jsonify({'error':'Unsupported report or format'}),404
-    where=' WHERE date(observed_at)=?' if kind=='daily' else ''
-    args=(request.args.get('date',now_iso()[:10]),) if where else ()
-    with connect() as db: rows=[dict(r) for r in db.execute(f'SELECT * FROM {tables[kind][0]}{where} ORDER BY {tables[kind][1]} DESC',args)]
-    if kind=='historical': rows,_=history_records()
-    if kind=='sensors': rows=sensors().get_json()['sensors']
+    if kind=='historical':
+        rows,_=history_records()
+    elif kind=='sensors':
+        rows=sensors().get_json()['sensors']
+    else:
+        table,field=tables[kind]
+        with transaction() as db:
+            rows=sorted(db.list(table),key=lambda row:row[field],reverse=True)
+        if kind=='daily':
+            day=request.args.get('date',now_iso()[:10])
+            rows=[row for row in rows if utc_stamp(row['observed_at']).date().isoformat()==day]
     if fmt=='csv':
         rows=[{k:(chr(39)+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@')) else v) for k,v in row.items()} for row in rows]
         out=io.StringIO(); fields=list(rows[0]) if rows else ['message']; w=csv.DictWriter(out,fieldnames=fields); w.writeheader(); w.writerows(rows) if rows else w.writerow({'message':'No records'}); content=out.getvalue().encode('utf-8-sig'); mimetype='text/csv'
@@ -455,10 +462,21 @@ def bad_request(error):
 
 @app.get('/api/incidents/<incident_id>/events')
 def events(incident_id):
-    with connect() as db:
-        db.execute('BEGIN')
-        if not db.execute('SELECT 1 FROM incidents WHERE id=?',(incident_id,)).fetchone():
+    with transaction() as db:
+        if not db.get('incidents',id=incident_id):
             return jsonify(error='Incident not found'),404
         return jsonify(event_history(db,incident_id))
 
-init_db(); seed()
+@app.errorhandler(StorageConflict)
+def storage_conflict(error):
+    return jsonify(error=str(error)),409
+
+@app.errorhandler(StorageLimit)
+def storage_limit(error):
+    return jsonify(error=str(error)),400
+
+@app.errorhandler(StorageUnavailable)
+def storage_unavailable(error):
+    return jsonify(error=str(error)),503
+
+initialize(); seed()

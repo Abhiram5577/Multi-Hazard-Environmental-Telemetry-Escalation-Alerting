@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from threading import Event, Thread, Lock
 import logging
-from backend.database import connect
+from backend.adapters.repository import transaction, latest_reading, DATABASE_BACKEND
 from backend.modules.sensor_monitor import validate_reading
 
 HEALTH_STATES = ("Active", "Inactive", "Missing", "Stale", "Invalid")
@@ -38,15 +38,11 @@ def status(sensor, reading, settings, now):
 
 
 def latest_packet(db, station):
-    return db.execute("""SELECT * FROM environmental_readings
-        WHERE station_id=? AND historical=0
-        ORDER BY coalesce(received_at,observed_at) DESC,id DESC LIMIT 1""", (station,)).fetchone()
-
+    return latest_reading(db, station, by_receipt=True)
 
 def packet_status(db, sensor, packet, cfg, now):
     health = status(sensor, packet, cfg, now)
-    rejected = db.execute('SELECT max(received) FROM rejected_packets WHERE station=?',
-                          (sensor['id'],)).fetchone()[0]
+    rejected = max((row['received'] for row in db.list('rejected_packets', station=sensor['id']) if row['received']), default=None)
     # Contact with a corrupted first packet is Invalid, even without a prior reading.
     contact = sensor['last_heartbeat']
     if rejected and health != 'Inactive' and contact:
@@ -66,34 +62,30 @@ def sensor_snapshot(db, sensor, cfg, now):
     item['sensor_status'] = packet_status(db, sensor, packet, cfg, now)
     item['last_observation'] = packet['observed_at'] if packet else None
     item['last_received'] = packet['received_at'] if packet else None
-    event = db.execute('SELECT stamp FROM health_events WHERE station=? ORDER BY id DESC LIMIT 1',
-                       (sensor['id'],)).fetchone()
-    item['last_health_change'] = event[0] if event else None
+    event = max(db.list('health_events', station=sensor['id']), key=lambda row:row['id'], default=None)
+    item['last_health_change'] = event['stamp'] if event else None
     return item
 
 
 def record_health(db, station, cfg, now, source='MONITOR'):
-    sensor = db.execute('SELECT * FROM sensors WHERE id=?', (station,)).fetchone()
+    sensor = db.get('sensors', id=station)
     if not sensor:
         return None
     health = packet_status(db, sensor, latest_packet(db, station), cfg, now)
-    prev = db.execute('SELECT status FROM health_events WHERE station=? ORDER BY id DESC LIMIT 1',
-                      (station,)).fetchone()
-    if not prev or prev[0] != health:
-        db.execute('INSERT INTO health_events(station,stamp,status,source) VALUES(?,?,?,?)',
-                   (station, now.isoformat(), health, source))
+    prev = max(db.list('health_events', station=station), key=lambda row:row['id'], default=None)
+    if not prev or prev['status'] != health:
+        db.insert('health_events', station=station, stamp=now.isoformat(), status=health, source=source)
         if health != 'Active':
-            db.execute('UPDATE confirmation SET qualifying=0 WHERE station=?', (station,))
+            db.update('confirmation', {'station':station}, qualifying=0)
     return health
 
 
 def sweep():
     from backend.app import settings_dict
-    with connect() as db:
-        db.execute('BEGIN IMMEDIATE')
+    with transaction(write=True) as db:
         cfg = settings_dict(db)
         now = datetime.now(timezone.utc)
-        for row in db.execute('SELECT id FROM sensors').fetchall():
+        for row in db.list('sensors'):
             record_health(db, row['id'], cfg, now)
 
 
@@ -117,7 +109,7 @@ class Monitor:
                 sweep()
             except Exception:
                 logging.exception('Sensor health scan failed; retrying')
-            self.stop_event.wait(1)
+            self.stop_event.wait(15 if DATABASE_BACKEND == "dynamodb" else 1)
 
     def stop(self):
         with self.lock:

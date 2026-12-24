@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{{ 'Create account' if signup else 'Sign in' }} | EnviroWatch</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="login-page">
+    <main class="auth-layout">
+        <aside class="auth-brand-panel" aria-label="About EnviroWatch">
+            <div class="auth-brand"><span class="auth-logo" aria-hidden="true">&#9678;</span> EnviroWatch</div>
+            <div class="auth-brand-content">
+                <h2>Environmental monitoring, made clear.</h2>
+                <p>Explore station telemetry across India, understand environmental risk and follow incidents from detection to recovery.</p>
+                <ul class="auth-capabilities">
+                    <li><span class="auth-feature-icon" aria-hidden="true">&#9782;</span><div><strong>Environmental telemetry</strong><small>Rainfall, river levels and weather</small></div></li>
+                    <li><span class="auth-feature-icon" aria-hidden="true">&#9673;</span><div><strong>Risk and sensor health</strong><small>Configurable severity and data validation</small></div></li>
+                    <li><span class="auth-feature-icon" aria-hidden="true">&#8599;</span><div><strong>Incident monitoring</strong><small>Escalation, alerts and recovery history</small></div></li>
+                </ul>
+            </div>
+            <p class="auth-disclaimer"><span aria-hidden="true">&#9432;</span> Educational prototype. Alerts are for learning only.</p>
+        </aside>
+        <section class="auth-form-side">
+            <div class="auth-mobile-brand"><span class="auth-logo" aria-hidden="true">&#9678;</span> EnviroWatch</div>
+            <div class="auth-shell">
+                <h1>{{ 'Create an account' if signup else 'Welcome back' }}</h1>
+                <p class="auth-intro">{{ 'Create your own login for the shared monitoring workspace.' if signup else 'Sign in to your environmental monitoring workspace.' }}</p>
+                {% for message in get_flashed_messages() %}<p class="auth-success" role="status">{{ message }}</p>{% endfor %}
+                {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+                <form method="post" class="auth-panel">
+                    <input type="hidden" name="auth_token" value="{{ auth_token() }}">
+                    <label for="username">Username</label>
+                    <input id="username" name="username" autocomplete="username" maxlength="80" value="{{ username or '' }}" placeholder="Enter your username" required>
+                    <label for="password">Password</label>
+                    <div class="password-field">
+                        <input id="password" type="password" name="password" autocomplete="{{ 'new-password' if signup else 'current-password' }}" maxlength="256" placeholder="Enter your password" required {% if signup %}minlength="12" aria-describedby="password-help"{% endif %}>
+                        <button type="button" id="toggle" aria-controls="password" aria-pressed="false">Show</button>
+                    </div>
+                    {% if signup %}
+                    <small id="password-help">Use at least 12 characters.</small>
+                    <label for="confirm">Confirm password</label>
+                    <input id="confirm" type="password" name="confirm" autocomplete="new-password" minlength="12" maxlength="256" placeholder="Re-enter your password" required>
+                    {% endif %}
+                    <button class="auth-submit" type="submit">{{ 'Create account' if signup else 'Sign in' }} <span aria-hidden="true">&#8594;</span></button>
+                </form>
+                {% if signup %}
+                <p class="auth-link"><a href="{{ url_for('login') }}">Back to sign in</a></p>
+                {% else %}
+                <p class="auth-link">New to EnviroWatch? <a href="{{ url_for('signup') }}">Create an account</a></p>
+                {% endif %}
+            </div>
+            <p class="auth-note">EnviroWatch &middot; Educational, non-certified monitoring prototype.</p>
+        </section>
+    </main>
+    <script>
+        const input = document.getElementById('password');
+        const toggle = document.getElementById('toggle');
+        toggle.onclick = () => {
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            toggle.textContent = show ? 'Hide' : 'Show';
+            toggle.setAttribute('aria-pressed', String(show));
+        };
+    </script>
+</body>
+</html>

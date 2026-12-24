@@ -3,17 +3,15 @@ import json
 from uuid import uuid4
 from backend.modules.risk_engine import LEVELS
 from backend.adapters.notifications import notifications
+from backend.adapters.repository import station_details
 
 HAZARD_TIERS = ('High', 'Critical')
 TRANSITIONS = ('Confirmed', 'Escalated', 'Decreased', 'Recovered')
 
 
 def record_event(db, episode, stamp, event, tier, details, reading_id=None, alert_id=None):
-    db.execute(
-        """INSERT INTO episode_events(episode,stamp,event,tier,reading_id,alert_id,details_json)
-           VALUES(?,?,?,?,?,?,?)""",
-        (episode, stamp, event, tier, reading_id, alert_id, json.dumps(details)),
-    )
+    db.insert('episode_events',episode=episode,stamp=stamp,event=event,tier=tier,
+              reading_id=reading_id,alert_id=alert_id,details_json=json.dumps(details))
 
 
 def change_episode(db, station, episode, previous, tier, received, reading_id, data, assessment, cfg):
@@ -35,19 +33,15 @@ def change_episode(db, station, episode, previous, tier, received, reading_id, d
         if not episode:
             episode = 'INC-' + uuid4().hex
             transition = 'Confirmed'
-            db.execute(
-                """INSERT INTO incidents(id,station_id,created_at,hazard_type,risk_level,
-                   sensor_status,alert_status,resolution_status,explanation) VALUES(?,?,?,?,?,?,?,?,?)""",
-                (episode, station, received, 'Environmental', tier, 'Active', 'Monitoring',
-                 'Open', assessment['explanation']),
-            )
+            db.insert('incidents', id=episode, station_id=station, created_at=received,
+                      hazard_type='Environmental', risk_level=tier, sensor_status='Active',
+                      alert_status='Monitoring', resolution_status='Open', explanation=assessment['explanation'])
         else:
             transition = 'Escalated' if LEVELS.index(tier) > LEVELS.index(previous) else 'Decreased'
-            db.execute('UPDATE incidents SET risk_level=?,explanation=? WHERE id=?',
-                       (tier, assessment['explanation'], episode))
+            db.update('incidents', {'id':episode}, risk_level=tier, explanation=assessment['explanation'])
     else:
         transition = 'Recovered'
-        db.execute("UPDATE incidents SET alert_status='Recovered' WHERE id=?", (episode,))
+        db.update('incidents', {'id':episode}, alert_status='Recovered')
     record_event(db, episode, received, transition, tier, evidence, reading_id)
 
     alert_id = None
@@ -76,7 +70,7 @@ def change_episode(db, station, episode, previous, tier, received, reading_id, d
 
 def event_history(db, incident):
     events = []
-    for row in db.execute('SELECT * FROM episode_events WHERE episode=? ORDER BY id', (incident,)):
+    for row in sorted(db.list('episode_events', episode=incident), key=lambda row:row['id']):
         event = dict(row)
         payload = event.pop('details_json')
         event['details'] = json.loads(payload) if payload else {}
@@ -84,7 +78,7 @@ def event_history(db, incident):
         events.append(event)
     linked = {event['alert_id'] for event in events if event['alert_id'] is not None}
     # Retain old notification records without inventing missing transition evidence.
-    for alert in db.execute('SELECT * FROM alerts WHERE incident_id=? ORDER BY id', (incident,)):
+    for alert in sorted(db.list('alerts', incident_id=incident), key=lambda row:row['id']):
         if alert['id'] not in linked:
             events.append(dict(id=None, episode=incident, stamp=alert['created_at'],
                                event='Alert logged', tier=alert['risk_level'], reading_id=None,
@@ -94,10 +88,9 @@ def event_history(db, incident):
 
 
 def incident_history(db):
-    ongoing = {row['episode'] for row in db.execute('SELECT episode FROM confirmation WHERE episode IS NOT NULL')}
+    ongoing = {row['episode'] for row in db.list('confirmation') if row['episode'] is not None}
     incidents = []
-    for row in db.execute("""SELECT i.*,s.station_name,s.state FROM incidents i
-                            JOIN sensors s ON s.id=i.station_id ORDER BY i.created_at DESC,i.id"""):
+    for row in sorted(station_details(db, 'incidents'), key=lambda row:row['created_at'], reverse=True):
         incident = dict(row)
         events = event_history(db, incident['id'])
         transitions = [event for event in events if event['event'] in TRANSITIONS]
@@ -125,17 +118,15 @@ def incident_history(db):
 
 
 def update_manual_status(db, incident_id, new_status, stamp):
-    db.execute('BEGIN IMMEDIATE')
-    row = db.execute('SELECT resolution_status,risk_level FROM incidents WHERE id=?', (incident_id,)).fetchone()
+    row = db.get('incidents', id=incident_id)
     if not row:
         return None
     if row['resolution_status'] == new_status:
         return False
-    latest = db.execute("""SELECT tier FROM episode_events WHERE episode=?
-                           AND event IN ('Confirmed','Escalated','Decreased','Recovered') ORDER BY id DESC LIMIT 1""",
-                        (incident_id,)).fetchone()
-    db.execute('UPDATE incidents SET resolution_status=? WHERE id=?', (new_status, incident_id))
-    record_event(db, incident_id, stamp, 'Manual '+new_status, latest[0] if latest else row['risk_level'],
+    latest = max((event for event in db.list('episode_events', episode=incident_id) if event['event'] in TRANSITIONS),
+                 key=lambda event:event['id'], default=None)
+    db.update('incidents', {'id':incident_id}, resolution_status=new_status)
+    record_event(db, incident_id, stamp, 'Manual '+new_status, latest['tier'] if latest else row['risk_level'],
                  {'reason': f"Administrative status changed from {row['resolution_status']} to {new_status}.",
                   'previous_status': row['resolution_status'], 'resolution_status': new_status})
     return True
