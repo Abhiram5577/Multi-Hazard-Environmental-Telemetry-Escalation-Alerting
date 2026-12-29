@@ -1,3 +1,4 @@
+import os
 from backend.app import app
 from backend.services.health import monitor
 
@@ -20,6 +21,8 @@ if __name__ == '__main__':
         raise SystemExit(0)
     monitor.start()
     try:
-        app.run(host='127.0.0.1', port=5000, debug=False,use_reloader=False)
+        host = os.getenv("APP_HOST", "127.0.0.1")
+        port = int(os.getenv("APP_PORT", "5000"))
+        app.run(host=host, port=port, debug=False, use_reloader=False)
     finally:
         monitor.stop()
